@@ -41,20 +41,42 @@ full flattened tree, and findings with severity and a plain-language reason.
 
 ## Try the demo
 
+Live demo: https://phee24.github.io/soroban-auth-sentinel/
+Source: https://github.com/phee24/soroban-auth-sentinel
+
 The demo is a static page with five built-in scenarios: a safe swap, a hidden
 drain, an unbound payload, an over-broad auth, and an agent payment that needs
-human review. You can also paste your own authorization request JSON and
-analyze it. Everything runs client-side; there is no wallet, no keys, and no
-network call.
+human review. It opens on the hidden-drain scenario, which verdicts `BLOCK`.
+You can also paste your own authorization request JSON and analyze it.
+Everything runs client-side; there is no wallet, no keys, and no network call.
+
+Run it yourself with one command from the repo root:
 
 ```bash
-# any static server works, for example:
 python3 -m http.server 8000
 # then open http://localhost:8000
 ```
 
-Or simply open `index.html` in a browser. The same files deploy as-is to
-GitHub Pages.
+Or simply open `index.html` in a browser.
+
+## Real testnet example
+
+`tools/testnet-example.cjs` creates two fresh Stellar **testnet** keypairs,
+funds them from friendbot, and submits one real Soroban transaction: a 1 XLM
+transfer through the native Stellar Asset Contract
+(`CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`) where the
+authorizer is not the transaction source, so the envelope carries a real
+signed authorization entry with address, nonce, expiry, and root invocation.
+The script then decodes the on-chain envelope back, runs it through
+`analyzer.js`, and writes `real-testnet-example.json` with the transaction
+hash judges can verify on a testnet explorer.
+
+```bash
+cd tools && npm install && node testnet-example.cjs
+```
+
+Testnet only; the script never touches mainnet or real funds. Keys are
+written to a local file with mode 600 and are never printed.
 
 ## Use the analyzer in code
 
