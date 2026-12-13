@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Soroban Auth Sentinel - review before you sign</title>
+<meta name="description" content="A developer tool that inspects Soroban invocation trees and authorization entries before signing: hidden sub-invocations, unbound payloads, replay risk, over-broad auth.">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2 4 7v9c0 7.2 5.1 12 12 14 6.9-2 12-6.8 12-14V7L16 2z" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="m11 16 3.4 3.4L21.5 12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div>
+      <h1>Soroban Auth Sentinel</h1>
+      <p>Review the whole invocation tree before one signature authorizes all of it.</p>
+    </div>
+  </div>
+  <span class="badge">Stellar Hacks: Full Orbit</span>
+</header>
+
+<main>
+  <section class="hero">
+    <h2>Signing the root signs every nested call.</h2>
+    <p>
+      On Soroban, authorization is recursive. The payload you sign must bind the
+      <strong>network</strong>, your <strong>address</strong>, a <strong>nonce</strong>,
+      an <strong>expiry ledger</strong>, and the <strong>entire invocation tree</strong>.
+      Wallets and agents usually show a one-line summary. Sentinel compares that summary
+      against what the signature actually authorizes, and flags hidden sub-invocations,
+      unbound payloads, replay risk, and auth entries broader than the headline action.
+    </p>
+  </section>
+
+  <section class="layout">
+    <div class="panel">
+      <h3>1. Pick a scenario, or paste your own</h3>
+      <div id="example-list" class="example-list" role="listbox" aria-label="Example scenarios"></div>
+      <label class="field-label" for="request-input">Authorization request (JSON)</label>
+      <textarea id="request-input" spellcheck="false" rows="18"></textarea>
+      <div class="actions">
+        <button id="analyze-btn" class="primary" type="button">Analyze before signing</button>
+        <button id="reset-btn" type="button">Reset to scenario</button>
+      </div>
+      <p id="input-error" class="input-error" role="alert" hidden></p>
+    </div>
+
+    <div class="panel" aria-live="polite">
+      <h3>2. Verdict</h3>
+      <div id="verdict" class="verdict verdict-empty">
+        <div class="verdict-main">
+          <span id="verdict-word">Not analyzed yet</span>
+          <span id="verdict-score"></span>
+        </div>
+        <p id="verdict-note">Choose a scenario and run the analysis. Nothing leaves your browser.</p>
+      </div>
+
+      <h3 class="subhead">Invocation tree (everything one signature authorizes)</h3>
+      <div id="tree" class="tree"><p class="muted">No tree yet.</p></div>
+
+      <h3 class="subhead">Findings</h3>
+      <div id="findings" class="findings"><p class="muted">No findings yet.</p></div>
+    </div>
+  </section>
+
+  <section class="checks">
+    <h3>What Sentinel checks</h3>
+    <div class="check-grid">
+      <article>
+        <h4>Display vs signature</h4>
+        <p>Contract, function, and amount in the summary are compared with the root invocation you would actually sign.</p>
+      </article>
+      <article>
+        <h4>Hidden sub-invocations</h4>
+        <p>Nested <code>transfer</code>, <code>approve</code>, <code>withdraw</code>, <code>set_admin</code> and friends are surfaced, with recipient and amount.</p>
+      </article>
+      <article>
+        <h4>Payload binding</h4>
+        <p>Network, address, nonce, expiry, and the full tree must all be bound into the signed payload, exactly as the Soroban host expects.</p>
+      </article>
+      <article>
+        <h4>Replay and expiry</h4>
+        <p>Missing or duplicated nonces, missing expiry, and signatures that stay valid for months are flagged before they are created.</p>
+      </article>
+      <article>
+        <h4>Auth scope</h4>
+        <p>An auth entry that authorizes a nested call, or a call outside the headline action, is called out as broader than displayed.</p>
+      </article>
+      <article>
+        <h4>Honest limits</h4>
+        <p>Sentinel is a review aid, not a security guarantee. It checks structure and binding; it cannot prove a contract is safe.</p>
+      </article>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p>Built for Stellar Hacks: Full Orbit. Runs fully client-side; no wallet, no keys, no network calls.
+  See the README for the input format and how to embed the analyzer in an agent or wallet flow.</p>
+</footer>
+
+<script src="analyzer.js"></script>
+<script src="examples.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
