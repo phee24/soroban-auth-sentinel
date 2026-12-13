@@ -78,6 +78,15 @@ cd tools && npm install && node testnet-example.cjs
 Testnet only; the script never touches mainnet or real funds. Keys are
 written to a local file with mode 600 and are never printed.
 
+Verified run (14 Dec 2026, ledger 6234333): transaction
+[`b002ab10cb71466863047668eb780b3d75b56520a0d925486497ab69ba654ba6`](https://stellar.expert/explorer/testnet/tx/b002ab10cb71466863047668eb780b3d75b56520a0d925486497ab69ba654ba6)
+on Stellar testnet, a 1 XLM SAC transfer authorized by
+`GAFGUVC3R44AIBDQWMSTYDZEFKG4B3O2Y6CL7VC3QYSMRXPHB6IJJBJN` (not the
+transaction source) to `GCU57SWNR3LBCJKKBGWC4VZAUWW64SSIXASLQTLL6F4GA4FMLG2ZLGF3`.
+Decoded from the on-chain envelope and analyzed by `analyzer.js`, the verdict
+is **SAFE, score 100/100, zero findings**; the full record is in
+[`real-testnet-example.json`](real-testnet-example.json).
+
 ## Use the analyzer in code
 
 `analyzer.js` is dependency-free and works in the browser and in Node. That

@@ -1,0 +1,50 @@
+{
+  "note": "Real Stellar testnet transaction, decoded from the on-chain envelope and analyzed by analyzer.js. payloadBinds are all true because the Soroban protocol binds network, address, nonce, expiry and the full invocation tree into the signed auth payload.",
+  "txHash": "b002ab10cb71466863047668eb780b3d75b56520a0d925486497ab69ba654ba6",
+  "ledger": 6234333,
+  "explorerUrl": "https://stellar.expert/explorer/testnet/tx/b002ab10cb71466863047668eb780b3d75b56520a0d925486497ab69ba654ba6",
+  "contractId": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+  "authorizer": "GAFGUVC3R44AIBDQWMSTYDZEFKG4B3O2Y6CL7VC3QYSMRXPHB6IJJBJN",
+  "recipient": "GCU57SWNR3LBCJKKBGWC4VZAUWW64SSIXASLQTLL6F4GA4FMLG2ZLGF3",
+  "request": {
+    "network": "testnet",
+    "currentLedger": 6234332,
+    "displayed": {
+      "summary": "Transfer 1 XLM via the native Stellar Asset Contract (real testnet transaction)",
+      "contract": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+      "function": "transfer",
+      "amount": 1
+    },
+    "invocation": {
+      "contract": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+      "function": "transfer",
+      "args": {
+        "from": "GAFGUVC3R44AIBDQWMSTYDZEFKG4B3O2Y6CL7VC3QYSMRXPHB6IJJBJN",
+        "to": "GCU57SWNR3LBCJKKBGWC4VZAUWW64SSIXASLQTLL6F4GA4FMLG2ZLGF3",
+        "amount": 1
+      },
+      "subInvocations": []
+    },
+    "authEntries": [
+      {
+        "address": "GAFGUVC3R44AIBDQWMSTYDZEFKG4B3O2Y6CL7VC3QYSMRXPHB6IJJBJN",
+        "nonce": "8876463582157619646",
+        "signatureExpirationLedger": 6234532,
+        "payloadBinds": {
+          "network": true,
+          "address": true,
+          "nonce": true,
+          "expiry": true,
+          "invocationTree": true
+        },
+        "rootInvocation": {
+          "contract": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+          "function": "transfer"
+        }
+      }
+    ]
+  },
+  "verdict": "SAFE",
+  "score": 100,
+  "findings": []
+}

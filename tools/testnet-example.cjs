@@ -9,8 +9,19 @@
  * Soroban authorization entry (address, nonce, expiry, root invocation)
  * into the envelope, which is exactly what Sentinel reviews.
  *
- * The transaction is assembled manually and submitted through Horizon, so
- * the script does not depend on a Soroban RPC endpoint being reachable.
+ * Flow (the documented SDK pattern):
+ *   1. simulateTransaction against Soroban RPC testnet, which supplies the
+ *      correct footprint, resources, fee, and the auth entries to sign.
+ *   2. authorizeEntry signs B's entry with an expiry ledger.
+ *   3. assembleTransaction applies simulation resources/fee, the operation
+ *      is replaced with the signed auth, A signs as source.
+ *   4. sendTransaction + poll getTransaction until SUCCESS.
+ *
+ * An earlier version assembled footprint/resources by hand and submitted via
+ * Horizon; the host trapped (tx_failed / function_trapped) because guessed
+ * resources and pre-protocol-30 credential shape do not match what the host
+ * expects. Simulation is the source of truth, never guess these.
+ *
  * Testnet only. Never point this at mainnet or real funds.
  *
  * Keys are stored in SENTINEL_KEY_FILE (default ./testnet-keys.json next to
@@ -24,11 +35,11 @@
 
 const fs = require("fs");
 const path = require("path");
-const crypto = require("crypto");
 const SDK = require("@stellar/stellar-sdk");
 const { analyze } = require("../analyzer.js");
 
 const PASSPHRASE = SDK.Networks.TESTNET;
+const RPC_URL = "https://soroban-testnet.stellar.org";
 const HORIZON = "https://horizon-testnet.stellar.org";
 const FRIENDBOT = "https://friendbot.stellar.org";
 const SAC = SDK.Asset.native().contractId(PASSPHRASE);
@@ -90,150 +101,124 @@ async function ensureFunded(kp, label) {
   return after.body;
 }
 
-function ledgerKeys(payer, authorizer, includeBalanceKeys) {
-  const xdr = SDK.xdr;
-  const keys = [
-    xdr.LedgerKey.account(
-      new xdr.LedgerKeyAccount({ accountId: payer.xdrPublicKey() })
-    ),
-    xdr.LedgerKey.account(
-      new xdr.LedgerKeyAccount({ accountId: authorizer.xdrPublicKey() })
-    ),
-    xdr.LedgerKey.contractData(
-      new xdr.LedgerKeyContractData({
-        contract: new SDK.Address(SAC).toScAddress(),
-        key: xdr.ScVal.scvLedgerKeyContractInstance(),
-        durability: xdr.ContractDataDurability.persistent
-      })
-    )
-  ];
-  if (includeBalanceKeys) {
-    for (const kp of [payer, authorizer]) {
-      keys.push(
-        xdr.LedgerKey.contractData(
-          new xdr.LedgerKeyContractData({
-            contract: new SDK.Address(SAC).toScAddress(),
-            key: xdr.ScVal.scvVec([
-              xdr.ScVal.scvSymbol("Balance"),
-              SDK.nativeToScVal(new SDK.Address(kp.publicKey()))
-            ]),
-            durability: xdr.ContractDataDurability.persistent
-          })
-        )
-      );
-    }
-  }
-  return keys;
+// XDR accessors differ across SDK majors (method vs property, address vs
+// addressV2 credentials since protocol 30). Read defensively.
+function field(obj, name) {
+  if (!obj) return undefined;
+  const v = obj[name];
+  return typeof v === "function" ? v.call(obj) : v;
 }
 
-async function buildAndSubmit(payer, authorizer, includeBalanceKeys) {
-  const xdr = SDK.xdr;
-  const payerAcct = await getJson(`${HORIZON}/accounts/${payer.publicKey()}`);
-  const ledgers = await getJson(`${HORIZON}/ledgers?order=desc&limit=1`);
-  const latestLedger = ledgers.body._embedded.records[0].sequence;
-  const expiryLedger = latestLedger + 200;
-  const nonce = BigInt("0x" + crypto.randomBytes(6).toString("hex")).toString();
+function readCredentials(entry) {
+  const creds = field(entry, "credentials");
+  const inner =
+    field(creds, "addressV2") ||
+    field(creds, "address") ||
+    creds.address_v2 ||
+    creds.address;
+  const rawAddress = field(inner, "address");
+  const address =
+    typeof rawAddress === "string"
+      ? rawAddress
+      : SDK.Address.fromScAddress(rawAddress).toString();
+  return {
+    address,
+    nonce: String(field(inner, "nonce")),
+    signatureExpirationLedger: Number(
+      field(inner, "signatureExpirationLedger") ??
+        inner.signature_expiration_ledger
+    )
+  };
+}
 
-  const transferArgs = [
+function readRootFunction(entry) {
+  const root = field(entry, "rootInvocation") || entry.root_invocation;
+  const fn = field(root, "function");
+  const contractFn = field(fn, "contractFn") || fn.contract_fn;
+  const name = field(contractFn, "functionName") ?? contractFn.function_name;
+  return String(name);
+}
+
+async function main() {
+  const { payer, authorizer, created } = loadOrCreateKeys();
+  console.log(`keys ${created ? "created" : "reused"} (mode 600, secrets not printed)`);
+  console.log(`payer/recipient A (tx source): ${payer.publicKey()}`);
+  console.log(`authorizer/sender B (auth entry): ${authorizer.publicKey()}`);
+  console.log(`native SAC testnet: ${SAC}`);
+  await ensureFunded(payer, "A");
+  await ensureFunded(authorizer, "B");
+
+  const server = new SDK.rpc.Server(RPC_URL);
+  const source = await server.getAccount(payer.publicKey());
+  const args = [
     SDK.nativeToScVal(new SDK.Address(authorizer.publicKey())),
     SDK.nativeToScVal(new SDK.Address(payer.publicKey())),
     SDK.nativeToScVal(AMOUNT_STROOPS, { type: "i128" })
   ];
-  const rootInvocation = new xdr.SorobanAuthorizedInvocation({
-    function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
-      new xdr.InvokeContractArgs({
-        contractAddress: new SDK.Address(SAC).toScAddress(),
-        functionName: "transfer",
-        args: transferArgs
-      })
-    ),
-    subInvocations: []
-  });
-  const unsignedEntry = new xdr.SorobanAuthorizationEntry({
-    credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
-      new xdr.SorobanAddressCredentials({
-        address: new SDK.Address(authorizer.publicKey()).toScAddress(),
-        nonce: xdr.Int64.fromString(nonce),
-        signatureExpirationLedger: expiryLedger,
-        signature: xdr.ScVal.scvVoid()
-      })
-    ),
-    rootInvocation
-  });
-  const signedEntry = await SDK.authorizeEntry(
-    unsignedEntry,
-    authorizer,
-    expiryLedger,
-    PASSPHRASE
-  );
-
-  const resourceFee = 2000000; // stroops, generous cap; unused part is refunded
-  const sorobanData = new xdr.SorobanTransactionData({
-    ext: xdr.SorobanTransactionDataExt.v0(),
-    resources: new xdr.SorobanResources({
-      footprint: new xdr.LedgerFootprint({
-        readOnly: [],
-        readWrite: ledgerKeys(payer, authorizer, includeBalanceKeys)
-      }),
-      instructions: 5000000,
-      diskReadBytes: 50000,
-      writeBytes: 50000
-    }),
-    resourceFee: xdr.Int64.fromString(String(resourceFee))
-  });
-
-  const account = new SDK.Account(payer.publicKey(), payerAcct.body.sequence);
-  const tx = new SDK.TransactionBuilder(account, {
-    fee: String(100 + resourceFee),
+  const tx = new SDK.TransactionBuilder(source, {
+    fee: "100",
     networkPassphrase: PASSPHRASE
   })
     .addOperation(
       SDK.Operation.invokeContractFunction({
         contract: SAC,
         function: "transfer",
-        args: transferArgs,
-        auth: [signedEntry]
+        args,
+        auth: []
       })
     )
-    .setSorobanData(sorobanData)
     .setTimeout(300)
     .build();
-  tx.sign(payer);
 
-  const res = await fetch(`${HORIZON}/transactions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ tx: tx.toEnvelope().toXdr("base64") })
-  });
-  const body = await res.json().catch(() => ({}));
-  return { status: res.status, body, latestLedger, expiryLedger, nonce };
-}
+  const sim = await server.simulateTransaction(tx);
+  if (sim.error || !sim.result) {
+    throw new Error(`simulation failed: ${sim.error || "no result"}`);
+  }
+  const latestLedger = sim.latestLedger;
+  const expiryLedger = latestLedger + 200;
+  console.log(
+    `simulation ok: latestLedger ${latestLedger}, minResourceFee ${sim.minResourceFee}, auth entries ${sim.result.auth.length}`
+  );
 
-async function main() {
-  const { payer, authorizer, created } = loadOrCreateKeys();
-  console.log(`keys ${created ? "created" : "reused"} at ${KEY_FILE} (mode 600, secrets not printed)`);
-  console.log(`payer/recipient A: ${payer.publicKey()}`);
-  console.log(`authorizer/sender B: ${authorizer.publicKey()}`);
-  console.log(`native SAC testnet: ${SAC}`);
-  await ensureFunded(payer, "A");
-  await ensureFunded(authorizer, "B");
+  const auth = await Promise.all(
+    sim.result.auth.map((entry) =>
+      SDK.authorizeEntry(entry, authorizer, expiryLedger, PASSPHRASE)
+    )
+  );
 
-  let attempt = await buildAndSubmit(payer, authorizer, false);
-  console.log(`submit attempt 1 (account+instance footprint): HTTP ${attempt.status}`);
-  if (attempt.status !== 200) {
-    const codes = attempt.body.extras && attempt.body.extras.result_codes;
-    console.log("result_codes:", JSON.stringify(codes));
-    attempt = await buildAndSubmit(payer, authorizer, true);
-    console.log(`submit attempt 2 (+balance keys footprint): HTTP ${attempt.status}`);
-    if (attempt.status !== 200) {
-      const codes2 = attempt.body.extras && attempt.body.extras.result_codes;
-      console.log("result_codes:", JSON.stringify(codes2));
-      throw new Error("testnet submission failed on both footprint variants");
-    }
+  const invoke = tx.operations[0];
+  const built = SDK.rpc
+    .assembleTransaction(tx, sim)
+    .clearOperations()
+    .addOperation(
+      SDK.Operation.invokeHostFunction({
+        source: invoke.source,
+        func: invoke.func,
+        auth
+      })
+    )
+    .build();
+  built.sign(payer);
+
+  const sent = await server.sendTransaction(built);
+  console.log(`sendTransaction status: ${sent.status}, hash: ${sent.hash}`);
+  if (sent.status === "ERROR") {
+    throw new Error(
+      `sendTransaction ERROR: ${JSON.stringify(sent.errorResult || sent)}`
+    );
   }
 
-  const hash = attempt.body.hash;
-  const ledger = attempt.body.ledger;
+  let record = await server.getTransaction(sent.hash);
+  for (let i = 0; i < 30 && record.status === "NOT_FOUND"; i++) {
+    await new Promise((r) => setTimeout(r, 2000));
+    record = await server.getTransaction(sent.hash);
+  }
+  console.log(`getTransaction status: ${record.status}`);
+  if (record.status !== "SUCCESS") {
+    throw new Error(`transaction did not succeed: ${record.status}`);
+  }
+  const hash = sent.hash;
+  const ledger = record.ledger;
   console.log(`SUCCESS tx hash: ${hash}`);
   console.log(`ledger: ${ledger}`);
 
@@ -243,23 +228,27 @@ async function main() {
     txRecord.body.envelope_xdr,
     "base64"
   );
-  const op = envelope.v1().tx().operations()[0].body().invokeHostFunctionOp();
-  const entry = op.auth()[0];
-  const creds = entry.credentials().address();
-  const rootFn = entry.rootInvocation().function().contractFn();
+  const v1 = field(envelope, "v1");
+  const innerTx = field(v1, "tx");
+  const ops = field(innerTx, "operations");
+  const opBody = field(ops[0], "body");
+  const invokeOp = field(opBody, "invokeHostFunctionOp");
+  const entry = field(invokeOp, "auth")[0];
+  const creds = readCredentials(entry);
 
   const request = {
     network: "testnet",
-    currentLedger: attempt.latestLedger,
+    currentLedger: latestLedger,
     displayed: {
-      summary: "Transfer 1 XLM via the native Stellar Asset Contract (real testnet transaction)",
+      summary:
+        "Transfer 1 XLM via the native Stellar Asset Contract (real testnet transaction)",
       contract: SAC,
       function: "transfer",
       amount: 1
     },
     invocation: {
       contract: SAC,
-      function: rootFn.functionName().toString(),
+      function: readRootFunction(entry),
       args: {
         from: authorizer.publicKey(),
         to: payer.publicKey(),
@@ -269,9 +258,9 @@ async function main() {
     },
     authEntries: [
       {
-        address: SDK.Address.fromScAddress(creds.address()).toString(),
-        nonce: creds.nonce().toString(),
-        signatureExpirationLedger: creds.signatureExpirationLedger(),
+        address: creds.address,
+        nonce: creds.nonce,
+        signatureExpirationLedger: creds.signatureExpirationLedger,
         payloadBinds: {
           network: true,
           address: true,
@@ -298,7 +287,9 @@ async function main() {
     findings: result.findings
   };
   fs.writeFileSync(OUT_FILE, JSON.stringify(out, null, 2) + "\n");
-  console.log(`analyzer verdict: ${result.verdict} score ${result.score}/100 findings ${result.findings.length}`);
+  console.log(
+    `analyzer verdict: ${result.verdict} score ${result.score}/100 findings ${result.findings.length}`
+  );
   console.log(`wrote ${OUT_FILE}`);
 }
 
